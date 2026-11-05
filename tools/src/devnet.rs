@@ -20,7 +20,7 @@ const ALWAYS_SUCCESS_CODE_HASH: &str = "0x28e83a1277d48add8e72fadaa9248559e1b632
 const ALWAYS_SUCCESS_INDEX: u64 = 1;
 const SHANNONS: u64 = 100_000_000;
 const FEE: u64 = 100_000;
-const ACTIONS: &[&str] = &["mint_dob_state", "evolve_dob_state", "finalise_dob_state"];
+const ACTIONS: &[&str] = &["initialise_dob_state", "evolve_dob_state", "finalise_dob_state"];
 
 fn execute(command: &[String], args: &[String], cwd: &Path) -> Result<Output> {
     let (program, prefix) = command.split_first().context("empty command")?;
@@ -169,8 +169,103 @@ fn sha256(bytes: &[u8]) -> String {
     format!("0x{}", hex::encode(Sha256::digest(bytes)))
 }
 
-fn toml_str(value: &toml::Value) -> &str {
-    value.as_str().unwrap_or_default()
+fn deployment_hash_type(metadata: &Value) -> Result<&str> {
+    if metadata["metadata_schema_version"] != 75 || metadata["edition"] != "2027" {
+        bail!("deployment requires current compiler metadata for Edition 2027");
+    }
+    let target = metadata.get("target_profile").context("compiler metadata has no target profile")?;
+    let expected = match target.get("minimum_vm_version").and_then(Value::as_u64) {
+        Some(0) => "data",
+        Some(1) => "data1",
+        Some(2) => "data2",
+        _ => bail!("compiler target has no supported VM version"),
+    };
+    let types =
+        target.get("deployment_hash_types").and_then(Value::as_array).context("compiler target has no deployment hash types")?;
+    let [value] = types.as_slice() else {
+        bail!("compiler target must select one data-hash deployment type");
+    };
+    let hash_type = value.as_str().context("compiler deployment hash type is not a string")?;
+    if hash_type != expected {
+        bail!("compiler deployment hash type does not match its required VM version");
+    }
+    Ok(hash_type)
+}
+
+fn deployment_document(
+    lock: &toml::Value,
+    chain: &str,
+    network: &str,
+    tx_hash: &str,
+    data_hash: &str,
+    hash_type: &str,
+    audit: &str,
+) -> Result<toml::Value> {
+    let package = lock.get("package").context("Cell.lock package is missing")?;
+    let build = lock.get("package_build").context("Cell.lock build identity is missing")?;
+    if package.get("edition").and_then(toml::Value::as_str) != Some("2027")
+        || build.get("edition").and_then(toml::Value::as_str) != Some("2027")
+    {
+        bail!("deployment records require Edition 2027 package and build identities");
+    }
+    let required = |table: &toml::Value, key: &str| -> Result<toml::Value> {
+        table
+            .get(key)
+            .and_then(toml::Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(|text| toml::Value::String(text.to_owned()))
+            .with_context(|| format!("Cell.lock is missing string identity {key}"))
+    };
+    let artifact_hash = required(build, "artifact_hash")?;
+    if artifact_hash.as_str().context("locked artifact hash must be a string")?.trim_start_matches("0x")
+        != data_hash.trim_start_matches("0x")
+    {
+        bail!("deployed code differs from the locked artifact hash");
+    }
+    let mut package_record = toml::Table::new();
+    for key in ["name", "version", "edition", "source_hash"] {
+        package_record.insert(key.to_owned(), required(package, key)?);
+    }
+    let mut build_record = toml::Table::new();
+    build_record.insert("edition".into(), required(build, "edition")?);
+    build_record.insert("compatibility_profile_hash".into(), required(build, "compatibility_profile_hash")?);
+    for key in [
+        "compiler_version",
+        "artifact_hash",
+        "metadata_hash",
+        "schema_hash",
+        "cell_data_codec_manifest_hash",
+        "abi_hash",
+        "constraints_hash",
+    ] {
+        if build.get(key).is_some() {
+            build_record.insert(key.to_owned(), required(build, key)?);
+        }
+    }
+    let mut deployment = build_record.clone();
+    for (key, value) in [
+        ("name", "evolving-dob-profile-v1-local-devnet"),
+        ("status", "active"),
+        ("network", network),
+        ("chain_id", chain),
+        ("tx_hash", tx_hash),
+        ("code_hash", data_hash),
+        ("data_hash", data_hash),
+        ("hash_type", hash_type),
+        ("dep_type", "code"),
+        ("audit_report_hash", audit),
+    ] {
+        deployment.insert(key.into(), toml::Value::String(value.to_owned()));
+    }
+    deployment.insert("output_index".into(), toml::Value::Integer(0));
+    deployment.insert("out_point".into(), toml::Value::String(format!("{tx_hash}:0")));
+    let mut document = toml::Table::new();
+    document.insert("version".into(), toml::Value::Integer(2));
+    document.insert("schema".into(), toml::Value::String("cellscript-deployed-v2".into()));
+    document.insert("package".into(), toml::Value::Table(package_record));
+    document.insert("build".into(), toml::Value::Table(build_record));
+    document.insert("deployments".into(), toml::Value::Array(vec![toml::Value::Table(deployment)]));
+    Ok(toml::Value::Table(document))
 }
 
 fn write_deployed(
@@ -180,75 +275,11 @@ fn write_deployed(
     network: &str,
     tx_hash: &str,
     data_hash: &str,
+    hash_type: &str,
     audit: &str,
 ) -> Result<()> {
-    let package = &lock["package"];
-    let build = &lock["package_build"];
-    let text = format!(
-        r#"version = 1
-schema = "cellscript-deployed-v0.19"
-
-[package]
-name = "{}"
-version = "{}"
-source_hash = "{}"
-
-[build]
-compiler_version = "{}"
-artifact_hash = "{}"
-metadata_hash = "{}"
-schema_hash = "{}"
-cell_data_codec_manifest_hash = "{}"
-abi_hash = "{}"
-constraints_hash = "{}"
-
-[[deployments]]
-name = "evolving-dob-profile-v1-local-devnet"
-status = "active"
-network = "{}"
-chain_id = "{}"
-tx_hash = "{}"
-output_index = 0
-code_hash = "{}"
-data_hash = "{}"
-hash_type = "data1"
-dep_type = "code"
-out_point = "{}:0"
-artifact_hash = "{}"
-metadata_hash = "{}"
-schema_hash = "{}"
-cell_data_codec_manifest_hash = "{}"
-abi_hash = "{}"
-constraints_hash = "{}"
-compiler_version = "{}"
-audit_report_hash = "{}"
-"#,
-        toml_str(&package["name"]),
-        toml_str(&package["version"]),
-        toml_str(&package["source_hash"]),
-        toml_str(&build["compiler_version"]),
-        toml_str(&build["artifact_hash"]),
-        toml_str(&build["metadata_hash"]),
-        toml_str(&build["schema_hash"]),
-        toml_str(&build["cell_data_codec_manifest_hash"]),
-        toml_str(&build["abi_hash"]),
-        toml_str(&build["constraints_hash"]),
-        network,
-        chain,
-        tx_hash,
-        data_hash,
-        data_hash,
-        tx_hash,
-        toml_str(&build["artifact_hash"]),
-        toml_str(&build["metadata_hash"]),
-        toml_str(&build["schema_hash"]),
-        toml_str(&build["cell_data_codec_manifest_hash"]),
-        toml_str(&build["abi_hash"]),
-        toml_str(&build["constraints_hash"]),
-        toml_str(&build["compiler_version"]),
-        audit,
-    );
-    fs::write(profile.join("Deployed.toml"), text)?;
+    let document = deployment_document(lock, chain, network, tx_hash, data_hash, hash_type, audit)?;
+    fs::write(profile.join("Deployed.toml"), toml::to_string_pretty(&document)?)?;
     Ok(())
 }
 
@@ -364,6 +395,8 @@ pub fn run(
         if !metadata.exists() {
             bail!("compile metadata missing: {}", metadata.display());
         }
+        let compiler_metadata: Value = serde_json::from_slice(&fs::read(&metadata)?)?;
+        let hash_type = deployment_hash_type(&compiler_metadata)?;
         let artifact_bytes = fs::read(&artifact)?;
         let data_hash = ckb_hash(&artifact_bytes);
         if data_hash.trim_start_matches("0x") != lock["package_build"]["artifact_hash"].as_str().unwrap_or_default() {
@@ -452,7 +485,7 @@ pub fn run(
         let artifact_hash = lock["package_build"]["artifact_hash"].as_str().unwrap_or_default();
         let audit_payload = format!("{{\"artifact_hash\": \"{artifact_hash}\", \"network\": \"{network}\", \"schema\": \"dob-evo-local-devnet-audit-presence-v1\", \"source_hash\": \"{source_hash}\", \"tx_hash\": \"{tx_hash}\"}}");
         let audit_hash = sha256(audit_payload.as_bytes());
-        write_deployed(profile, &lock, chain, &network, &tx_hash, &data_hash, &audit_hash)?;
+        write_deployed(profile, &lock, chain, &network, &tx_hash, &data_hash, hash_type, &audit_hash)?;
         let deployed_copy = run_dir.join("Deployed.toml");
         fs::copy(profile.join("Deployed.toml"), &deployed_copy)?;
         checked(&cellc, &strict, profile)?;
@@ -531,5 +564,90 @@ pub fn run(
         Ok(())
     } else {
         bail!("devnet workflow failed; see {}", report_path.display())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn locked_build() -> toml::Value {
+        toml::from_str(&format!(
+            r#"[package]
+name = "evolving-dob-profile-v1"
+version = "1.0.0"
+edition = "2027"
+source_hash = "{}"
+[package_build]
+edition = "2027"
+compatibility_profile_hash = "{}"
+compiler_version = "0.33.0-alpha.2"
+artifact_hash = "{}"
+"#,
+            "1".repeat(64),
+            "2".repeat(64),
+            "3".repeat(64),
+        ))
+        .unwrap()
+    }
+
+    fn document(lock: &toml::Value) -> Result<toml::Value> {
+        deployment_document(
+            lock,
+            "ckb_integration_test",
+            "devnet",
+            &format!("0x{}", "4".repeat(64)),
+            &"3".repeat(64),
+            "data2",
+            &"5".repeat(64),
+        )
+    }
+
+    #[test]
+    fn deployment_hash_type_follows_the_compiler_vm_contract() {
+        let metadata = json!({
+            "metadata_schema_version": 75, "edition": "2027",
+            "target_profile": { "minimum_vm_version": 2, "deployment_hash_types": ["data2"] },
+        });
+        assert_eq!(deployment_hash_type(&metadata).unwrap(), "data2");
+        let mut changed = metadata.clone();
+        changed["target_profile"]["deployment_hash_types"] = json!(["data1"]);
+        assert!(deployment_hash_type(&changed).is_err());
+        let mut changed = metadata.clone();
+        changed["target_profile"]["deployment_hash_types"] = json!(["data2", "type"]);
+        assert!(deployment_hash_type(&changed).is_err());
+        let mut changed = metadata;
+        changed["edition"] = "2099".into();
+        assert!(deployment_hash_type(&changed).is_err());
+    }
+
+    #[test]
+    fn deployment_document_binds_current_source_and_profile_contract() {
+        let record = document(&locked_build()).unwrap();
+        let encoded = toml::to_string_pretty(&record).unwrap();
+        let decoded: toml::Value = toml::from_str(&encoded).unwrap();
+        assert_eq!(decoded["version"].as_integer(), Some(2));
+        assert_eq!(decoded["schema"].as_str(), Some("cellscript-deployed-v2"));
+        assert_eq!(decoded["deployments"][0]["hash_type"].as_str(), Some("data2"));
+        assert_eq!(decoded["package"]["edition"].as_str(), Some("2027"));
+        assert_eq!(decoded["build"]["edition"], decoded["package"]["edition"]);
+        assert_eq!(decoded["deployments"][0]["edition"], decoded["package"]["edition"]);
+        assert_eq!(decoded["deployments"][0]["compatibility_profile_hash"], decoded["build"]["compatibility_profile_hash"]);
+    }
+
+    #[test]
+    fn deployment_document_rejects_unknown_editions_and_unbound_artifacts() {
+        let mut lock = locked_build();
+        lock["package"]["edition"] = toml::Value::String("2099".into());
+        assert!(document(&lock).is_err());
+        let mut lock = locked_build();
+        lock["package_build"]["edition"] = toml::Value::String("2099".into());
+        assert!(document(&lock).is_err());
+        let mut lock = locked_build();
+        lock["package_build"]["artifact_hash"] = toml::Value::String("6".repeat(64));
+        assert!(document(&lock).is_err());
+        let mut lock = locked_build();
+        lock["package_build"].as_table_mut().unwrap().remove("compatibility_profile_hash");
+        assert!(document(&lock).is_err());
     }
 }

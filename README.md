@@ -44,6 +44,9 @@ The important invariant is continuity. The profile preserves identity fields, ad
 
 Install or build `cellc`, then run the local package checks:
 
+The source manifest selects Edition 2027 and requires CellScript
+0.33.0-alpha.2 or newer.
+
 ```bash
 cellc build --release --target riscv64-elf --target-profile ckb
 cellc check --target-profile ckb --primitive-strict 0.16

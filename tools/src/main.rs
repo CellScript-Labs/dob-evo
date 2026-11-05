@@ -170,12 +170,18 @@ fn registry_pressure(profile: &Path) -> Result<()> {
     ] {
         require(lock_text.contains(needle), message)?;
     }
-    let manifest_version = manifest.get("package").and_then(|value| value.get("cellscript_version"));
-    let compiler_version = lock.get("package_build").and_then(|value| value.get("compiler_version"));
     require(
-        manifest_version == compiler_version,
-        format!("Cell.toml cellscript_version {manifest_version:?} does not match Cell.lock compiler_version {compiler_version:?}"),
+        manifest.get("package").and_then(|value| value.get("edition")).and_then(toml::Value::as_str) == Some("2027")
+            && lock.get("package").and_then(|value| value.get("edition")).and_then(toml::Value::as_str) == Some("2027"),
+        "package and lock must select Edition 2027",
     )?;
+    let manifest_requirement = manifest.get("package").and_then(|value| value.get("cellscript_version"));
+    let locked_requirement = lock.get("package").and_then(|value| value.get("compiler_requirement"));
+    require(
+        manifest_requirement == locked_requirement,
+        format!("Cell.toml compiler requirement {manifest_requirement:?} does not match Cell.lock requirement {locked_requirement:?}"),
+    )?;
+    require(lock.get("version").and_then(toml::Value::as_integer) == Some(5), "Cell.lock must use the current v5 contract")?;
     let registry_path = profile.join("registry.json");
     if registry_path.exists() {
         let registry: Value = serde_json::from_slice(&fs::read(&registry_path)?)?;

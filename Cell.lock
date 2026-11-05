@@ -1,27 +1,30 @@
-version = 1
+version = 5
+schema = "cellscript-lock-v0.30-single-package-coordinate-v1"
+resolver_model = "single-package-coordinate-v1"
 
 [package]
+edition = "2027"
 name = "evolving-dob-profile-v1"
 version = "1.0.0"
 namespace = "dob"
-source_hash = "44eae9bf126d7f833bd309f56ca24feb5c00a39e8379ce6915fad41c34fa6608"
-compiler_source_hash = "b27b16d94eec47b3fe868a5c5fd62320bb78b91bbf97c7d9eb16418024a6d7a9"
+source_hash = "53b56802cc5a2cd59ccd3712cefeae00bed1bd8c4ecc445275c0ded6c42d757e"
+compiler_source_hash = "12c3ccf6f7746d5cec89727571e56afe89aa7ea8477b5808986bbab2d09f1b9d"
+compiler_requirement = ">=0.33.0-alpha.2"
+resolver_compiler_version = "0.33.0-alpha.2"
+
+[root]
+manifest_digest = "sha256:ce79eb499a10fa9c35a8611119ff2708a321de396d317f7592180c035ad28c75"
 
 [dependencies]
 
 [package_build]
-compiler_version = "0.22.0"
+edition = "2027"
+compatibility_profile_hash = "7ffe2250f0625adb8a92877fba16792e8a6e73fbdc5dace4b29e3b4857bf2405"
+compiler_version = "0.33.0-alpha.2"
 target_profile = "ckb"
-artifact_hash = "6230cb1867f0f2af888239f2c2be12ca882b0b2aea221ea0e4a65ce4bebee268"
-metadata_hash = "df3d797e3cea6f657d9350a6ac853a3f0b160b4947cde1f33566760a132a7aca"
+artifact_hash = "4f31077b5c0e1f30674bbe21065094ffb478c3e0cf5a3084c8ebf3db5b1e8559"
+metadata_hash = "0d0014706ae255b979a32d922d92a00cb8945504d37a112889086f5f51e7ab3a"
 schema_hash = "5b52a99e494a2f25b4c443be123c986e4df571b7a6013450586cbdb7a721adbf"
 cell_data_codec_manifest_hash = "3a0d8795c09edc7759b1ba399d8540214bdd3f2522519f8d935e4bf9fb5235d2"
-abi_hash = "5c2231cfc6f95bb42146d145cae7638ce9edba94d490105b52ea9835c5e9078d"
-constraints_hash = "887c1d87e8153974b5c19f0d5f1a10407c82912238fb8273a29d01bee3de9c8b"
-
-[deployment.devnet]
-record = "0xc80629c6ad4b945f74aeeff65c6c5562eb0f3f21b26cbc115a474dab7fac8cf1:0"
-record_hash = "acbdf308d51ff34a16d6d9f1f5fc29054c2846a88242045d9468e6f470e52c09"
-code_hash = "0x6230cb1867f0f2af888239f2c2be12ca882b0b2aea221ea0e4a65ce4bebee268"
-out_point = "0xc80629c6ad4b945f74aeeff65c6c5562eb0f3f21b26cbc115a474dab7fac8cf1:0"
-data_hash = "0x6230cb1867f0f2af888239f2c2be12ca882b0b2aea221ea0e4a65ce4bebee268"
+abi_hash = "81866aac1dd1d234e49c6566f10e44e9e7d3b3e808aedff53270e7af1d36d430"
+constraints_hash = "bb5b2ff635396b550cd3efbd8c5626ff452c8055d20e6bb145ae0912ee7b204e"
