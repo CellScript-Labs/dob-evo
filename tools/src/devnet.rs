@@ -17,7 +17,6 @@ use crate::{cellc, repo_root};
 
 const CKB_PERSONAL: &[u8] = b"ckb-default-hash";
 const ALWAYS_SUCCESS_CODE_HASH: &str = "0x28e83a1277d48add8e72fadaa9248559e1b632bab2bd60b27955ebc4c03800a5";
-const ALWAYS_SUCCESS_INDEX: u64 = 1;
 const SHANNONS: u64 = 100_000_000;
 const FEE: u64 = 100_000;
 const ACTIONS: &[&str] = &["initialise_dob_state", "evolve_dob_state", "finalise_dob_state"];
@@ -165,12 +164,25 @@ fn ckb_hash(bytes: &[u8]) -> String {
     format!("0x{}", hex::encode(digest))
 }
 
+// System Cell order belongs to the selected integration chain spec.
+fn system_cell_index(cellbase: &Value, code_hash: &str) -> Result<u64> {
+    let data = cellbase["outputs_data"].as_array().context("missing genesis outputs_data")?;
+    let mut index = None;
+    for (i, item) in data.iter().enumerate() {
+        let encoded = item.as_str().and_then(|text| text.strip_prefix("0x")).context("invalid genesis Cell data")?;
+        if ckb_hash(&hex::decode(encoded)?) == code_hash && index.replace(i as u64).is_some() {
+            bail!("ambiguous genesis code hash {code_hash}");
+        }
+    }
+    index.with_context(|| format!("missing genesis code hash {code_hash}"))
+}
+
 fn sha256(bytes: &[u8]) -> String {
     format!("0x{}", hex::encode(Sha256::digest(bytes)))
 }
 
 fn deployment_hash_type(metadata: &Value) -> Result<&str> {
-    if metadata["metadata_schema_version"] != 75 || metadata["edition"] != "2027" {
+    if metadata["metadata_schema_version"] != 82 || metadata["edition"] != "2027" {
         bail!("deployment requires current compiler metadata for Edition 2027");
     }
     let target = metadata.get("target_profile").context("compiler metadata has no target profile")?;
@@ -451,7 +463,8 @@ pub fn run(
         let chain = chain_info.get("chain").or_else(|| chain_info.get("chain_id")).and_then(Value::as_str).unwrap_or("ckb-dev");
         let genesis = rpc(&client, &rpc_url, "get_block_by_number", vec![json!("0x0")])?;
         let genesis_hash = genesis["transactions"][0]["hash"].as_str().context("genesis cellbase hash missing")?;
-        let dep = json!({"out_point": out_point(genesis_hash, ALWAYS_SUCCESS_INDEX), "dep_type": "code"});
+        let index = system_cell_index(&genesis["transactions"][0], ALWAYS_SUCCESS_CODE_HASH)?;
+        let dep = json!({"out_point": out_point(genesis_hash, index), "dep_type": "code"});
         let min_capacity = recommended.max((artifact_bytes.len() as u64 + 1024) * SHANNONS);
         let (funding, total) = collect_funding(&client, &rpc_url, min_capacity + FEE)?;
         let output_capacity = total - FEE;
@@ -604,9 +617,19 @@ artifact_hash = "{}"
     }
 
     #[test]
+    fn genesis_dependency_requires_one_matching_data_hash() {
+        let expected = ckb_hash(&[0xab]);
+        let cellbase = json!({"outputs_data": ["0x", "0x00", "0xab"]});
+        assert_eq!(system_cell_index(&cellbase, &expected).unwrap(), 2);
+        for data in [json!(["0x00"]), json!(["0xab", "0xab"]), json!(["0xab", "ab"]), json!(["0xzz"])] {
+            assert!(system_cell_index(&json!({"outputs_data": data}), &expected).is_err());
+        }
+    }
+
+    #[test]
     fn deployment_hash_type_follows_the_compiler_vm_contract() {
         let metadata = json!({
-            "metadata_schema_version": 75, "edition": "2027",
+            "metadata_schema_version": 82, "edition": "2027",
             "target_profile": { "minimum_vm_version": 2, "deployment_hash_types": ["data2"] },
         });
         assert_eq!(deployment_hash_type(&metadata).unwrap(), "data2");
@@ -615,6 +638,9 @@ artifact_hash = "{}"
         assert!(deployment_hash_type(&changed).is_err());
         let mut changed = metadata.clone();
         changed["target_profile"]["deployment_hash_types"] = json!(["data2", "type"]);
+        assert!(deployment_hash_type(&changed).is_err());
+        let mut changed = metadata.clone();
+        changed["metadata_schema_version"] = 75.into();
         assert!(deployment_hash_type(&changed).is_err());
         let mut changed = metadata;
         changed["edition"] = "2099".into();

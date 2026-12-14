@@ -42,14 +42,14 @@ The important invariant is continuity. The profile preserves identity fields, ad
 
 ## Quick Start
 
-Install or build `cellc`, then run the local package checks:
-
-The source manifest selects Edition 2027 and requires CellScript
-0.33.0-alpha.2 or newer.
+Use [CellScript 0.40 at 79fe860d](https://github.com/CellScript-Labs/CellScript/commit/79fe860d2e20c35b7e73a71800fe5347e59f8f39)
+with Edition 2027 authoring v17 and metadata schema 82. The crate version
+alone does not identify this source contract. Set `CELLC` to the absolute
+path of the same compiler used on your PATH.
 
 ```bash
-cellc build --release --target riscv64-elf --target-profile ckb
-cellc check --target-profile ckb --primitive-strict 0.16
+cellc build --frozen --release --target riscv64-elf --target-profile ckb
+cellc check --frozen --target-profile ckb --primitive-strict 0.16
 cellc package verify --json
 cellc publish --dry-run
 cargo run --quiet --locked --manifest-path tools/Cargo.toml -- registry-pressure
@@ -59,7 +59,9 @@ These commands are intended to prove that the source package is internally coher
 
 ## Local Devnet Evidence
 
-If you have a CKB checkout or `CKB_BIN` available, run:
+Use a disposable copy of the profile. The workflow writes Deployed.toml
+for this node. Set CKB_REPO and CKB_BIN to the checkout and binary of
+[CKB 0.207.0](https://github.com/nervosnetwork/ckb/commit/f7fa4436737756f97a24e254f22c13a36316ecea).
 
 ```bash
 cargo run --quiet --locked --manifest-path tools/Cargo.toml -- devnet-workflow --pretty
@@ -67,7 +69,17 @@ cargo run --quiet --locked --manifest-path tools/Cargo.toml -- devnet-workflow -
 
 That workflow starts a local integration node, deploys the built type script as a live code Cell, writes deployment metadata, verifies the registry identity including `--live`, emits action build plans, generates the TypeScript builder, and runs the generated builder tests.
 
-This is local-node evidence. It is not a claim that the package has already been deployed to public Aggron or mainnet infrastructure.
+The local run on 14 December 2026 committed the 40,696-byte code Cell,
+verified its data hash against Cell.lock, checked three action plans and
+passed offline and live registry verification and generated builder tests.
+The devnet tool resolves the funding Lock dependency by a unique genesis
+data hash. The test covers deployment and builder generation. The eleven
+fixture descriptions remain inputs for separate action execution tests.
+
+The last retrievable [Edition 2027 source](https://github.com/CellScript-Labs/dob-evo/tree/a60bceba3cf08633022d38d849340b7220ac8ea9)
+supplies the unchanged schemas, fixtures and proof documents. The state
+still uses CKB Type ID. Events are create-only resources. The source keeps
+the three action names, ordered fields, hash domains and guard order.
 
 ## Production Boundary
 
