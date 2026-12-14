@@ -42,7 +42,7 @@ The important invariant is continuity. The profile preserves identity fields, ad
 
 ## Quick Start
 
-Use [CellScript 0.40 at 79fe860d](https://github.com/CellScript-Labs/CellScript/commit/79fe860d2e20c35b7e73a71800fe5347e59f8f39)
+Use [CellScript 0.40 at a42bb6bd](https://github.com/CellScript-Labs/CellScript/commit/a42bb6bdef103400144b76f69f51b2a77e034887)
 with Edition 2027 authoring v17 and metadata schema 82. The crate version
 alone does not identify this source contract. Set `CELLC` to the absolute
 path of the same compiler used on your PATH.
@@ -52,7 +52,7 @@ cellc build --frozen --release --target riscv64-elf --target-profile ckb
 cellc check --frozen --target-profile ckb --primitive-strict 0.16
 cellc package verify --json
 cellc publish --dry-run
-cargo run --quiet --locked --manifest-path tools/Cargo.toml -- registry-pressure
+cargo run --quiet --locked --manifest-path tools/Cargo.toml -- --profile-root "$PWD" registry-pressure
 ```
 
 These commands are intended to prove that the source package is internally coherent before you wire it into a registry or deployment process.
@@ -64,7 +64,7 @@ for this node. Set CKB_REPO and CKB_BIN to the checkout and binary of
 [CKB 0.207.0](https://github.com/nervosnetwork/ckb/commit/f7fa4436737756f97a24e254f22c13a36316ecea).
 
 ```bash
-cargo run --quiet --locked --manifest-path tools/Cargo.toml -- devnet-workflow --pretty
+cargo run --quiet --locked --manifest-path tools/Cargo.toml -- --profile-root "$PWD" devnet-workflow --pretty
 ```
 
 That workflow starts a local integration node, deploys the built type script as a live code Cell, writes deployment metadata, verifies the registry identity including `--live`, emits action build plans, generates the TypeScript builder, and runs the generated builder tests.
